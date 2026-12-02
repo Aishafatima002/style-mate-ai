@@ -416,6 +416,11 @@ def generate_diverse_outfit_combinations(
     """
     if wardrobe is None:
         wardrobe = get_wardrobe()
+    if wardrobe.db.exists():
+        try:
+            wardrobe.items = json.loads(wardrobe.db.read_text(encoding="utf-8"))
+        except Exception:
+            pass
 
     # Step 1: Gender pre-filter on wardrobe items (if gender metadata is attached)
     g_norm = str(gender_mode or "Any").lower()
@@ -526,22 +531,22 @@ def generate_diverse_outfit_combinations(
                 seen_outfit_ids.add(id_key)
                 seen_content_sigs.add(content_key)
 
-            # Scoring using original Style Mate engine formulas
-            pair_scores = [
-                engine.pair_score(a, b)
-                for i, a in enumerate(pieces)
-                for b in pieces[i + 1:]
-            ] or [75]
-            score = float(np.mean(pair_scores))
-            if occasion != "Any":
-                score += 0.15 * float(np.mean([
-                    engine.usage_compat(occasion, p.get("usage", "Casual"))
-                    for p in pieces
-                ])) - 10
-            score -= 2 * min(float(np.mean([p.get("worn", 0) for p in pieces])), 5)
-            score = round(max(0, min(100, score)))
+                # Scoring using original Style Mate engine formulas
+                pair_scores = [
+                    engine.pair_score(a, b)
+                    for i, a in enumerate(pieces)
+                    for b in pieces[i + 1:]
+                ] or [75]
+                score = float(np.mean(pair_scores))
+                if occasion != "Any":
+                    score += 0.15 * float(np.mean([
+                        engine.usage_compat(occasion, p.get("usage", "Casual"))
+                        for p in pieces
+                    ])) - 10
+                score -= 2 * min(float(np.mean([p.get("worn", 0) for p in pieces])), 5)
+                score = round(max(0, min(100, score)))
 
-            all_outfits.append((score, pieces))
+                all_outfits.append((score, pieces))
 
     # Sort descending by harmony score
     all_outfits.sort(key=lambda x: -x[0])
@@ -576,6 +581,11 @@ def generate_outfit_combinations(
     """Generate coordinated outfits from wardrobe using original suggest algorithm."""
     if wardrobe is None:
         wardrobe = get_wardrobe()
+    if wardrobe.db.exists():
+        try:
+            wardrobe.items = json.loads(wardrobe.db.read_text(encoding="utf-8"))
+        except Exception:
+            pass
     return engine.suggest(wardrobe, occasion=occasion, n=n)
 
 def add_garment_to_wardrobe(

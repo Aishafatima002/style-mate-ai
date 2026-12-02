@@ -83,22 +83,36 @@ def _image_b64(path: Path) -> str:
 
 
 def _resolve_hd_image_path(piece: dict) -> Path:
-    """Resolve piece to its authentic HD image path if available."""
+    """Resolve piece to its authentic wardrobe or HD catalog image path if available."""
     # 1. image_path field (master catalog entries)
     if "image_path" in piece:
-        p = ROOT / piece["image_path"]
+        p = ROOT / str(piece["image_path"]).replace("\\", "/")
         if p.exists():
             return p
-    # 2. path field (engine catalog entries) — try images_hd first
-    orig_path = piece.get("path", "")
+    # 2. path field (wardrobe or engine catalog entries)
+    orig_path = str(piece.get("path", "")).replace("\\", "/")
     if orig_path:
-        stem = Path(orig_path).stem
+        p_direct = Path(orig_path)
+        if p_direct.exists():
+            return p_direct
+        fname = p_direct.name
+        stem = p_direct.stem
+        # Check wardrobe folder first (cross-platform Linux/Streamlit Cloud safe)
+        wb_cand = ROOT / "wardrobe" / fname
+        if wb_cand.exists():
+            return wb_cand
+        # Check HD catalog folder
         hd_cand = ROOT / "catalog" / "images_hd" / f"{stem}.jpg"
         if hd_cand.exists():
             return hd_cand
-        p = ROOT / orig_path
-        if p.exists():
-            return p
+        p_rel = ROOT / orig_path
+        if p_rel.exists():
+            return p_rel
+    # 3. Fallback by item id in wardrobe
+    if piece.get("id"):
+        wb_id = ROOT / "wardrobe" / f"{piece['id']}.jpg"
+        if wb_id.exists():
+            return wb_id
     return ROOT / "catalog" / "images_hd" / "15259.jpg"
 
 
@@ -658,6 +672,7 @@ def render_outfit_ideas_view():
                     type="primary",
                     use_container_width=True,
                 ):
+                    st.session_state["oi_source_mode"] = "✨ Master HD Catalog Collections"
                     st.rerun()
             return
 

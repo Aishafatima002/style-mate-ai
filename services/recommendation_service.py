@@ -15,7 +15,10 @@ Design rules:
 """
 
 from __future__ import annotations
+from pathlib import Path
 from typing import List, Dict, Any, Optional
+import engine
+from services import ai_service
 from services import master_catalog_service as mcs
 
 # ---------------------------------------------------------------------------
@@ -212,3 +215,109 @@ def get_similar_to_product(
 def get_supported_classes() -> List[str]:
     """Return list of AI class names that have catalog mappings."""
     return list(AI_CLASS_TO_CATALOG.keys())
+
+
+def get_outfit_recommendations(
+    item_result: Dict[str, Any],
+    per_slot: int = 3,
+    gender: str = "Any",
+    occasion: Optional[str] = None,
+    seed: int = 0,
+) -> Dict[str, Any]:
+    """Generate whole-outfit complementary recommendations across needed slots.
+
+    For example, uploading a Dress recommends matching Shoes, Bags, and Outerwear
+    using the engine's color-harmony and occasion-compatibility scoring, enriched
+    with genuine HD catalog images and metadata.
+    """
+    slot = item_result.get("slot") or ai_service.resolve_garment_slot(item_result.get("type", "")) or "top"
+    needed_slots = engine.NEEDS.get(slot, ["shoes", "bag", "outer"])
+    target_occ = occasion if occasion else (item_result.get("usage") or "Any")
+
+    item_query = {
+        "slot": slot,
+        "type": item_result.get("type", "Garment"),
+        "usage": item_result.get("usage", "Casual"),
+        "color": item_result.get("color", "black"),
+        "neutral": bool(item_result.get("neutral", True)),
+        "hue": float(item_result.get("hue", 0.0)),
+    }
+
+    # Primary pass: strict occasion + gender filter
+    recs = ai_service.get_recommendations_for_item(
+        item_query, per_slot=per_slot, occasion=target_occ, gender=gender, seed=seed
+    )
+
+    # Graceful fallback for slots left empty by rare occasions (e.g. Party / Ethnic)
+    missing_slots = [s for s in needed_slots if s not in recs or recs[s].empty]
+    if missing_slots and target_occ != "Any":
+        relaxed_occ = ai_service.get_recommendations_for_item(
+            item_query, per_slot=per_slot, occasion="Any", gender=gender, seed=seed
+        )
+        for s in missing_slots:
+            if s in relaxed_occ and not relaxed_occ[s].empty:
+                recs[s] = relaxed_occ[s]
+
+    # Secondary fallback if a gender filter left a slot completely empty
+    still_missing = [s for s in needed_slots if s not in recs or recs[s].empty]
+    if still_missing and gender != "Any":
+        relaxed_all = ai_service.get_recommendations_for_item(
+            item_query, per_slot=per_slot, occasion="Any", gender="Any", seed=seed
+        )
+        for s in still_missing:
+            if s in relaxed_all and not relaxed_all[s].empty:
+                recs[s] = relaxed_all[s]
+
+    # Build fast lookup from master catalog by product ID for HD images & brand names
+    master_by_id = {str(p.get("id", "")): p for p in mcs._load_data()}
+
+    grouped: List[Dict[str, Any]] = []
+    for s in needed_slots:
+        df_slot = recs.get(s)
+        if df_slot is None or df_slot.empty:
+            continue
+
+        slot_items = []
+        for row in df_slot.itertuples():
+            raw_path = str(getattr(row, "path", ""))
+            pid = Path(raw_path).stem
+            meta = master_by_id.get(pid, {})
+
+            # Prefer authentic HD image if present on disk
+            hd_path = mcs.get_absolute_image_path(meta) if meta else (mcs.ROOT / "catalog" / "images_hd" / f"{pid}.jpg")
+            if hd_path and hd_path.exists():
+                resolved_img = str(hd_path)
+                is_hd = True
+            else:
+                resolved_img = raw_path
+                is_hd = False
+
+            slot_items.append({
+                "id": pid,
+                "name": meta.get("name") or getattr(row, "type", "Garment"),
+                "brand": meta.get("brand", "Curated"),
+                "type": getattr(row, "type", "Garment"),
+                "slot": s,
+                "slot_title": engine.SLOT_TITLE.get(s, s.title()),
+                "color": getattr(row, "color", "unknown"),
+                "occasion": getattr(row, "usage", "Casual"),
+                "gender": getattr(row, "gender", "Unisex"),
+                "score": round(float(getattr(row, "score", 75.0)), 1),
+                "why": getattr(row, "why", ""),
+                "image_path": resolved_img,
+                "is_hd": is_hd,
+            })
+
+        if slot_items:
+            grouped.append({
+                "slot": s,
+                "slot_title": engine.SLOT_TITLE.get(s, s.title()),
+                "items": slot_items,
+            })
+
+    return {
+        "source_slot": slot,
+        "source_type": item_query["type"],
+        "needed_slots": needed_slots,
+        "groups": grouped,
+    }

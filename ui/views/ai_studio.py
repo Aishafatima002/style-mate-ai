@@ -12,6 +12,7 @@ Rules:
 """
 
 import io
+from pathlib import Path
 import streamlit as st
 import numpy as np
 from PIL import Image, ImageOps
@@ -259,103 +260,163 @@ def _render_save_to_wardrobe(result: dict, image_rgb: np.ndarray, key_prefix: st
 # HD Catalog Recommendations
 # ---------------------------------------------------------------------------
 
-def _render_recommendations(result: dict, key_prefix: str = "sg"):
-    """Render HD catalog recommendations based on AI classification."""
-    ai_class = result.get("type", "")
-    usage = result.get("usage", "")
-    
-    st.markdown('<hr style="border-color:#ece8e0;margin:32px 0 24px 0">', unsafe_allow_html=True)
-    st.markdown(
-        f"""
-        <div style="margin-bottom:20px;">
-            <div style="font-family:'Cinzel',serif;font-size:12px;letter-spacing:0.16em;color:#9A6B43;text-transform:uppercase;margin-bottom:6px;">CATALOG SYNERGY</div>
-            <h3 style="font-family:'Cinzel',serif;font-size:22px;font-weight:700;color:#1C1917;margin:0 0 6px 0;">HD Catalog Recommendations</h3>
-            <p style="font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;color:#57534E;margin:0;">
-                Matching items curated from our genuine high-resolution fashion collection.
-            </p>
-        </div>
-        """,
-        unsafe_allow_html=True
-    )
-    
-    rec_data = rs.get_recommendations(ai_class=ai_class, occasion=usage, max_results=4)
-    products = rec_data.get("products", [])
-    match_level = rec_data.get("match_level", "none")
-    match_label = rec_data.get("match_label", "")
-    
-    if match_level == "exact":
-        st.markdown(
-            f'<div style="background:#eef6f0;border-left:4px solid #2a5a3a;padding:10px 14px;border-radius:4px;font-size:13px;color:#1a3a22;margin-bottom:20px;font-weight:500;">✓ {match_label}</div>',
-            unsafe_allow_html=True
-        )
-    elif match_level == "category":
-        st.markdown(
-            f'<div style="background:#fef9ee;border-left:4px solid #d4a373;padding:10px 14px;border-radius:4px;font-size:13px;color:#6b4724;margin-bottom:20px;">ℹ️ {match_label}</div>',
-            unsafe_allow_html=True
-        )
-    else:
-        supported_str = ", ".join(sorted(list(mcs.AI_SUPPORTED_CLASSES)))
-        st.markdown(
-            f"""
-            <div style="background:#FAF8F5;border:1px solid #E8E3DA;padding:16px 20px;border-radius:8px;margin-bottom:20px;">
-                <div style="font-weight:600;color:#1C1917;font-size:14px;margin-bottom:6px;">Category Clarification</div>
-                <div style="font-size:13px;color:#57534E;line-height:1.5;">
-                    The AI model currently supports 18 Western fashion categories: <em>{supported_str}</em>.<br>
-                    Accessories like watches, belts, jewellery, and sunglasses are not trained categories in this model.
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-        return
-
+def _render_rec_cards_row(products: list, key_prefix: str, show_match_meta: bool = False):
+    """Render a responsive row of recommended catalog product cards."""
     if not products:
-        st.info("No matching products found in the catalog.")
         return
-
-    # Render products in columns
     cols = st.columns(len(products))
     for i, prod in enumerate(products):
         with cols[i]:
-            img_path = mcs.get_absolute_image_path(prod)
+            img_path = Path(prod["image_path"]) if prod.get("image_path") and Path(prod["image_path"]).exists() else mcs.get_absolute_image_path(prod)
             name = prod.get("name", "Product")
             brand = prod.get("brand", "Curated")
             is_hd = prod.get("is_hd", False)
-            
-            # Image display
+
             if img_path and img_path.exists():
                 st.image(str(img_path), use_container_width=True)
             else:
                 st.markdown('<div style="height:200px;background:#f0ede8;display:flex;align-items:center;justify-content:center;color:#a08870;font-size:12px;">No Image</div>', unsafe_allow_html=True)
-            
+
             hd_badge = '<span style="background:#2a5a3a;color:#fff;font-size:9px;padding:2px 6px;border-radius:4px;font-weight:600;">HD</span>' if is_hd else ''
+            score_badge = f'<span style="background:#F5EDE4;color:#4A2E18;font-size:10px;padding:2px 6px;border-radius:4px;font-weight:700;">{prod["score"]}%</span>' if show_match_meta and prod.get("score") is not None else ''
+            why_html = f'<div style="font-size:11px;color:#78716C;margin-top:3px;line-height:1.3;">{prod["why"]}</div>' if show_match_meta and prod.get("why") else ''
+
             st.markdown(
                 f"""
                 <div style="padding:6px 0;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;gap:4px;">
                         <span style="font-size:10px;color:#8C827A;text-transform:uppercase;font-weight:600;">{brand}</span>
-                        {hd_badge}
+                        <div style="display:flex;gap:4px;align-items:center;">{score_badge}{hd_badge}</div>
                     </div>
-                    <div style="font-size:13px;font-weight:600;color:#1C1917;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">{name}</div>
+                    <div style="font-size:13px;font-weight:600;color:#1C1917;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="{name}">{name}</div>
+                    {why_html}
                 </div>
                 """,
                 unsafe_allow_html=True
             )
-            
+
             if st.button("➕ Wardrobe", key=f"{key_prefix}_rec_wb_{prod.get('id')}_{i}", use_container_width=True):
                 if img_path and img_path.exists():
                     try:
                         ai_service.add_catalog_item_to_wardrobe(
                             catalog_item_path=str(img_path),
-                            type_name=name,
+                            type_name=prod.get("type") or name,
                             slot=prod.get("slot", "top"),
-                            usage=prod.get("occasion", "Casual")
+                            usage=prod.get("occasion", "Casual"),
+                            gender=prod.get("gender", "Unisex"),
                         )
                         st.toast(f"Added {name} to wardrobe!", icon="👗")
                     except Exception as ex:
                         st.error(f"Error: {ex}")
                 else:
                     st.warning("Product image unavailable.")
+
+
+def _render_recommendations(result: dict, key_prefix: str = "sg"):
+    """Render whole-outfit complementary pairings + similar catalog styles."""
+    ai_class = result.get("type", "")
+    usage = result.get("usage", "")
+
+    st.markdown('<hr style="border-color:#ece8e0;margin:32px 0 24px 0">', unsafe_allow_html=True)
+    st.markdown(
+        f"""
+        <div style="margin-bottom:18px;">
+            <div style="font-family:'Cinzel',serif;font-size:12px;letter-spacing:0.16em;color:#9A6B43;text-transform:uppercase;margin-bottom:6px;">OUTFIT & CATALOG SYNERGY</div>
+            <h3 style="font-family:'Cinzel',serif;font-size:22px;font-weight:700;color:#1C1917;margin:0 0 6px 0;">Complete Your Look & Catalog Matches</h3>
+            <p style="font-family:'Plus Jakarta Sans',sans-serif;font-size:14px;color:#57534E;margin:0;">
+                Pair your <strong>{ai_class}</strong> ({result.get('color', '')}, {usage}) with matching Shoes, Bags, Outerwear &amp; more — or browse similar pieces.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    tab_outfit, tab_similar = st.tabs(["  ✨  Complete Your Outfit (Pair With)  ", f"  🔍  Similar {ai_class}  "])
+
+    with tab_outfit:
+        seed_key = f"{key_prefix}_outfit_seed"
+        if seed_key not in st.session_state:
+            st.session_state[seed_key] = 0
+
+        default_g = "Women" if ai_class in {"Dresses", "Heels", "Flats", "Handbags"} else "Any"
+        gender_choices = ["Any", "Women", "Men", "Unisex"]
+
+        f_col1, f_col2 = st.columns([2, 1], gap="medium")
+        with f_col1:
+            sel_gender = st.selectbox(
+                "Target Style",
+                options=gender_choices,
+                index=gender_choices.index(default_g),
+                key=f"{key_prefix}_outfit_gender",
+            )
+        with f_col2:
+            st.markdown("<div style='height:26px;'></div>", unsafe_allow_html=True)
+            if st.button("🔄 Shuffle Ideas", key=f"{key_prefix}_outfit_shuffle", use_container_width=True):
+                st.session_state[seed_key] += 1
+
+        outfit_recs = rs.get_outfit_recommendations(
+            result,
+            per_slot=3,
+            gender=sel_gender,
+            occasion=usage,
+            seed=st.session_state[seed_key],
+        )
+        groups = outfit_recs.get("groups", [])
+        if not groups:
+            st.info("No complementary outfit matches found in the catalog.")
+        else:
+            needed_labels = ", ".join(g["slot_title"] for g in groups)
+            st.markdown(
+                f'<div style="background:#eef6f0;border-left:4px solid #2a5a3a;padding:10px 14px;border-radius:4px;font-size:13px;color:#1a3a22;margin:10px 0 18px 0;font-weight:500;">'
+                f'✓ Styled a complete outfit for your <strong>{ai_class}</strong> · Pairing slots: <strong>{needed_labels}</strong></div>',
+                unsafe_allow_html=True
+            )
+            for grp in groups:
+                slot_title = grp["slot_title"]
+                st.markdown(
+                    f"<div style='font-family:\"Cinzel\",serif;font-size:12px;letter-spacing:0.14em;color:#9A6B43;text-transform:uppercase;font-weight:700;margin:16px 0 10px 0;'>"
+                    f"PAIR WITH · {slot_title}</div>",
+                    unsafe_allow_html=True
+                )
+                _render_rec_cards_row(grp["items"], key_prefix=f"{key_prefix}_{grp['slot']}", show_match_meta=True)
+
+    with tab_similar:
+        rec_data = rs.get_recommendations(ai_class=ai_class, occasion=usage, max_results=4)
+        products = rec_data.get("products", [])
+        match_level = rec_data.get("match_level", "none")
+        match_label = rec_data.get("match_label", "")
+
+        if match_level == "exact":
+            st.markdown(
+                f'<div style="background:#eef6f0;border-left:4px solid #2a5a3a;padding:10px 14px;border-radius:4px;font-size:13px;color:#1a3a22;margin:10px 0 18px 0;font-weight:500;">✓ {match_label}</div>',
+                unsafe_allow_html=True
+            )
+        elif match_level == "category":
+            st.markdown(
+                f'<div style="background:#fef9ee;border-left:4px solid #d4a373;padding:10px 14px;border-radius:4px;font-size:13px;color:#6b4724;margin:10px 0 18px 0;">ℹ️ {match_label}</div>',
+                unsafe_allow_html=True
+            )
+        else:
+            supported_str = ", ".join(sorted(list(mcs.AI_SUPPORTED_CLASSES)))
+            st.markdown(
+                f"""
+                <div style="background:#FAF8F5;border:1px solid #E8E3DA;padding:16px 20px;border-radius:8px;margin:10px 0 18px 0;">
+                    <div style="font-weight:600;color:#1C1917;font-size:14px;margin-bottom:6px;">Category Clarification</div>
+                    <div style="font-size:13px;color:#57534E;line-height:1.5;">
+                        The AI model currently supports 18 Western fashion categories: <em>{supported_str}</em>.<br>
+                        Accessories like watches, belts, jewellery, and sunglasses are not trained categories in this model.
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True
+            )
+            return
+
+        if not products:
+            st.info("No matching products found in the catalog.")
+            return
+
+        _render_rec_cards_row(products, key_prefix=f"{key_prefix}_sim", show_match_meta=False)
 
 
 # ---------------------------------------------------------------------------
@@ -602,6 +663,10 @@ def _render_multi_garment_tab():
                         st.markdown("<div style='font-family:\"Plus Jakarta Sans\",sans-serif;font-size:12px;font-weight:600;letter-spacing:0.08em;text-transform:uppercase;color:#9A6B43;margin-bottom:10px;'>Lower Garment</div>", unsafe_allow_html=True)
                         _render_prediction_card(bot_res, bot_crop, label="Lower Garment")
                         _render_save_to_wardrobe(bot_res, bot_crop, key_prefix="mg_fallback_bot")
+
+                    for idx, (lbl, r_dict) in enumerate([("Upper Garment", top_res), ("Lower Garment", bot_res)]):
+                        with st.expander(f"✨ Outfit & HD Recommendations for {lbl} ({r_dict.get('type')})", expanded=(idx == 0)):
+                            _render_recommendations(r_dict, key_prefix=f"mg_fb_rec_{idx}")
                 else:
                     # Old single-garment fallback if split failed
                     fallback_res = st.session_state.get("mg_fallback_result")
